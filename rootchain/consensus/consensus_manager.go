@@ -23,6 +23,7 @@ import (
 	"github.com/unicitynetwork/bft-go-base/types/hex"
 
 	"github.com/unicitynetwork/bft-core/logger"
+	"github.com/unicitynetwork/bft-core/network"
 	"github.com/unicitynetwork/bft-core/network/protocol/abdrc"
 	"github.com/unicitynetwork/bft-core/network/protocol/certification"
 	"github.com/unicitynetwork/bft-core/observability"
@@ -348,6 +349,13 @@ func (x *ConsensusManager) loop(ctx context.Context) error {
 		case msg, ok := <-x.net.ReceivedChannel():
 			if !ok {
 				return fmt.Errorf("root network received channel has been closed")
+			}
+			// A message that lacks a part every message of its type has, or carries an oversized identifier, is dropped before anything
+			// reads it: the log line below and the handlers rely on the structure. The root consensus network refuses such a message
+			// itself, right after decoding; this is the same check for every other network a manager is given.
+			if err := network.CheckStructure(msg); err != nil {
+				x.log.WarnContext(ctx, fmt.Sprintf("dropping a malformed %T", msg), logger.Error(err))
+				continue
 			}
 			x.log.LogAttrs(ctx, logger.LevelTrace, fmt.Sprintf("received %T", msg), logger.Data(msg))
 			if err := x.handleRootNetMsg(ctx, msg); err != nil {

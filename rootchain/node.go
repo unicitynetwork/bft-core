@@ -137,6 +137,12 @@ func (v *Node) partitionMsgLoop(ctx context.Context) error {
 			if !ok {
 				return fmt.Errorf("partition channel closed")
 			}
+			// the network refuses a message that lacks a part or carries an oversized identifier right after decoding; this is the same
+			// check for every other network a node is given, before anything reads the message
+			if err := network.CheckStructure(msg); err != nil {
+				v.log.WarnContext(ctx, fmt.Sprintf("dropping a malformed %T", msg), logger.Error(err))
+				continue
+			}
 			v.log.LogAttrs(ctx, logger.LevelTrace, fmt.Sprintf("received %T", msg), logger.Data(msg))
 			if err := v.handlePartitionMsg(ctx, msg); err != nil {
 				v.log.WarnContext(ctx, fmt.Sprintf("processing %T", msg), logger.Error(err))
