@@ -222,6 +222,7 @@ func (e *sweepEnv) processMessage(kind uint8, data []byte) {
 		if types.Cbor.Unmarshal(data, &m) != nil {
 			return
 		}
+		_ = m.CheckStructure()
 		_ = m.IsValid()
 		_ = m.Verify(e.tbs)
 		if m.Block != nil {
@@ -234,12 +235,14 @@ func (e *sweepEnv) processMessage(kind uint8, data []byte) {
 		if types.Cbor.Unmarshal(data, &m) != nil {
 			return
 		}
+		_ = m.CheckStructure()
 		_ = m.Verify(e.tbs)
 	case 2:
 		var m TimeoutMsg
 		if types.Cbor.Unmarshal(data, &m) != nil {
 			return
 		}
+		_ = m.CheckStructure()
 		_ = m.IsValid()
 		_ = m.Verify(e.tbs)
 		_ = m.GetRound()
@@ -248,6 +251,7 @@ func (e *sweepEnv) processMessage(kind uint8, data []byte) {
 		if types.Cbor.Unmarshal(data, &m) != nil {
 			return
 		}
+		_ = m.CheckStructure()
 		_ = m.IsValid()
 		_ = m.Verify(e.alive)
 		if m.IrChangeReq != nil {
@@ -258,6 +262,7 @@ func (e *sweepEnv) processMessage(kind uint8, data []byte) {
 		if types.Cbor.Unmarshal(data, &m) != nil {
 			return
 		}
+		_ = m.CheckStructure()
 		_ = m.Verify(gocrypto.SHA256, e.alive)
 		_ = m.CanRecoverToRound(6)
 		_ = m.CanRecoverToRound(5)
@@ -270,6 +275,15 @@ func (e *sweepEnv) processMessage(kind uint8, data []byte) {
 			}
 		}
 	}
+}
+
+// structureOf decodes data as the message of the kind and checks its structure.
+func structureOf(kind uint8, data []byte) error {
+	msg := []any{&ProposalMsg{}, &VoteMsg{}, &TimeoutMsg{}, &IrChangeReqMsg{}, &StateMsg{}}[kind]
+	if err := types.Cbor.Unmarshal(data, msg); err != nil {
+		return err
+	}
+	return msg.(interface{ CheckStructure() error }).CheckStructure()
 }
 
 // recovered returns the panic of f with the first frame in the repository's own code (the site to fix).
@@ -309,6 +323,7 @@ func TestRootMessages_NullAnywhereNeverPanics(t *testing.T) {
 	sites := map[string]int{}
 	for _, m := range sweepMessages(t) {
 		require.Nil(t, recovered(func() { env.processMessage(m.kind, m.data) }), "%s: the unmodified message", m.name)
+		require.NoError(t, structureOf(m.kind, m.data), "%s: the unmodified message has every part", m.name)
 		items := cborItems(t, m.data)
 		for idx, it := range items {
 			for rname, repl := range replacements {

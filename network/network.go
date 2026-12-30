@@ -86,6 +86,8 @@ type LibP2PNetwork struct {
 
 	// limits the log of streams rejected by a ReceiveProtocolDescription.AdmitPeer callback
 	rejectLog rateLimitedLog
+	// malformedLog limits the log lines about messages refused for their structure (StructureChecker)
+	malformedLog rateLimitedLog
 
 	// framesHook, when set (tests), observes the per dispatch certification frames cache
 	framesHook func(*certificationFrames)
@@ -255,6 +257,30 @@ func (l *rateLimitedLog) allow(now time.Time) (bool, uint64) {
 	return true, n
 }
 
+// StructureChecker is implemented by a message type that can tell whether a decoded value has every part that each valid value of the
+// type has (a body, the nested parts, no missing list entries) and no identifier far beyond any real one. A decoder turns an absent part
+// into a nil pointer or a nil entry and takes an identifier of any length, so the network asks every received message that implements it
+// right after decoding and refuses one that fails, before it is queued. The check is about structure only: it must be cheap, must take
+// any decoded value, and must not refuse a message its validation accepts.
+type StructureChecker interface {
+	CheckStructure() error
+}
+
+// CheckStructure is the structure check of a message that has one; any other value passes. A consumer whose network may be another one
+// than this (a test network, a wrapper) calls it itself before it reads a received message.
+func CheckStructure(msg any) error {
+	if c, ok := msg.(StructureChecker); ok {
+		return c.CheckStructure()
+	}
+	return nil
+}
+
+func (n *LibP2PNetwork) logMalformed(protocolID string, from peer.ID, err error) {
+	if ok, suppressed := n.malformedLog.allow(time.Now()); ok {
+		n.log.Warn(fmt.Sprintf("refused a malformed %q message from peer %s (%d similar refusals not logged)", protocolID, from, suppressed), logger.Error(err))
+	}
+}
+
 func (n *LibP2PNetwork) logRejectedPeer(protocolID string, from peer.ID) {
 	if ok, suppressed := n.rejectLog.allow(time.Now()); ok {
 		n.log.Warn(fmt.Sprintf("rejected %q stream from peer %s that is not admitted (%d similar rejections not logged)", protocolID, from, suppressed))
@@ -307,6 +333,12 @@ func (n *LibP2PNetwork) streamHandlerForProtocol(protocolID string, ctor func() 
 					break
 				}
 				n.log.Warn(fmt.Sprintf("reading %q message", protocolID), logger.Error(err))
+				return
+			}
+			// a message that lacks a part every message of its type has, or carries an oversized identifier, is refused here, decoded and
+			// not yet visible to anybody: the consumer, its handlers and its logging never see it (the stream is reset)
+			if err = CheckStructure(msg); err != nil {
+				n.logMalformed(protocolID, remote, err)
 				return
 			}
 			// the check above ran before a possibly long wait for this frame: the peer may have been
